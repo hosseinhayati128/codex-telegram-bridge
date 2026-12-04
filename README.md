@@ -32,6 +32,8 @@ The Windows launcher, broker, supervisor, and installation helpers are retained 
 
 On Windows, the service and relay rediscover the registered Codex Store package at startup. If an app update removes the saved CLI or App Tools adapter, the service also retries discovery when reconnecting. A changed CLI is accepted only from the registered OpenAI.Codex Store package under WindowsApps after a Windows sandbox command, app-server initialization, and a read-only model-list check succeed. The refresh affects the running configuration, so the installation receipt and rollback hashes remain valid. Custom CLI installations use their explicitly qualified configuration.
 
+Additional report directories can be granted per chat through `outputRootsByThread` in the local `bridge-config.json`. Map each chat ID to an array of absolute local output directories.
+
 ## Tests
 
 Run `node --test`. The Unix socket and credential-permissions test runs on Linux.

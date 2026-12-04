@@ -52,6 +52,17 @@ test('failed qualification leaves the old runtime and approval fingerprint intac
  assert.deepEqual(f.config,old);
 });
 
+test('registered package refresh accepts a shared app-tools adapter and verifies its contents',async t=>{
+ const f=fixture(t),shared=path.join(f.root,'shared-server.mjs');
+ fs.linkSync(f.runtime.appTools,shared);
+ let qualified=0;
+ assert.equal(await refreshWindowsRuntime(f.config,{discover:async()=>f.runtime,qualify:async()=>{qualified++;}}),true);
+ assert.equal(qualified,1);
+ assert.equal(f.config.appTools,f.runtime.appTools);
+ const before=structuredClone(f.config);
+ await assert.rejects(refreshWindowsRuntime({...before,expectedCliSha256:'old'},{discover:async()=>f.runtime,qualify:async()=>{fs.writeFileSync(shared,'changed adapter');}}),/changed/);
+});
+
 test('a package replacement during qualification is rejected before it becomes actionable',async t=>{
  const f=fixture(t),old=structuredClone(f.config);
  await assert.rejects(refreshWindowsRuntime(f.config,{discover:async()=>f.runtime,qualify:async()=>{fs.writeFileSync(f.runtime.realCli,'different');}}),/changed/);

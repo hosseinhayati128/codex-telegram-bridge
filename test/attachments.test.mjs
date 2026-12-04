@@ -6,6 +6,38 @@ test('incoming attachment bytes are preserved under the frozen thread and prompt
 test('outgoing paths are real-path scoped, private state/remote URLs/directories are refused; changed ticket cannot upload',async()=>{const f=fixture(),file=path.join(f.cwd,'report.txt');fs.writeFileSync(file,'original');const ticket=f.files.register(A,file,f.cwd);assert.ok(ticket);f.files.consume(ticket);fs.writeFileSync(file,'changed content');await assert.rejects(()=>f.files.send(ticket,A,f.cwd),/changed|stale/i);assert.equal(f.sent.length,0);assert.throws(()=>f.files.register(A,'https://example.com/file',f.cwd),/path|scope/i);assert.throws(()=>f.files.register(A,f.cwd,f.cwd),/file/i);assert.throws(()=>f.files.register(A,f.state.file,path.dirname(f.state.file)),/private|protected/i);});
 test('UNC paths are rejected before any filesystem/network lookup',()=>{const f=fixture(),original=fs.realpathSync;let lookedUp=false;fs.realpathSync=()=>{lookedUp=true;return f.cwd;};try{assert.throws(()=>f.files.resolve(A,'\\\\untrusted-host\\share\\file.txt',f.cwd));assert.equal(lookedUp,false);}finally{fs.realpathSync=original;}});
 test('final-answer file links register only real local files, line citations/remote links are ignored, exact bytes upload once',async()=>{const f=fixture(),file=path.join(f.cwd,'result.zip');fs.writeFileSync(file,Buffer.from([0,255,1,2]));const kb=f.files.buttons(A,`[دانلود](<${file}>) [source](<${file}:12>) [web](https://example.com/f)`,f.cwd);assert.equal(kb.length,1);const token=kb[0][0].callback_data.slice(5);f.files.consume(token);await f.files.send(token,A,f.cwd);assert.deepEqual([...f.sent[0].bytes],[0,255,1,2]);assert.throws(()=>f.files.consume(token),/stale|used/i);});
+test('a configured output directory offers downloadable files only to its own chat',async()=>{
+ const f=fixture(),directory=path.join(f.root,'external-reports'),file=path.join(directory,'report.pdf');
+ fs.mkdirSync(directory);
+ fs.writeFileSync(file,'%PDF-external-report');
+ const link=`[PDF](<${file}>)`;
+ assert.equal(f.files.buttons(A,link,f.cwd).length,0);
+ f.files.config.outputRootsByThread={[A]:[directory]};
+ const buttons=f.files.buttons(A,link,f.cwd);
+ assert.equal(buttons.length,1);
+ const ticket=buttons[0][0].callback_data.slice(5);
+ f.files.consume(ticket);
+ await f.files.send(ticket,A,f.cwd);
+ assert.equal(f.sent[0].bytes.toString(),'%PDF-external-report');
+ assert.throws(()=>f.files.register('10000000-0000-4000-8000-000000000002',file,f.cwd),/scope/i);
+ const sibling=path.join(f.root,'external-reports-other');
+ fs.mkdirSync(sibling);
+ fs.writeFileSync(path.join(sibling,'other.pdf'),'private');
+ assert.throws(()=>f.files.register(A,path.join(sibling,'other.pdf'),f.cwd),/scope/i);
+});
+
+test('configured output roots cannot grant private, relative, or network file access',()=>{
+ const f=fixture(),directory=path.join(f.root,'external'),file=path.join(directory,'report.pdf');
+ fs.mkdirSync(directory);
+ fs.writeFileSync(file,'%PDF-fixture');
+ for(const roots of [['external'],['\\\\server\\share'],[null],directory]){
+  f.files.config.outputRootsByThread={[A]:roots};
+  assert.throws(()=>f.files.register(A,file,f.cwd),/scope/i);
+ }
+ f.files.config.outputRootsByThread={[A]:[f.root]};
+ assert.throws(()=>f.files.register(A,f.state.file,f.cwd),/private|protected/i);
+});
+
 test('republishing a downloaded file offers a fresh usable button',async()=>{
  const f=fixture(),file=path.join(f.cwd,'report.pdf'),bytes=Buffer.from('%PDF-fixture');
  fs.writeFileSync(file,bytes);

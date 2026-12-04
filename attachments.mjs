@@ -55,7 +55,9 @@ export class Attachments {
    const rel=path.relative(vis,file).split(path.sep),artifact=rel.length>=5&&/^\d{4}$/.test(rel[0])&&/^\d{2}$/.test(rel[1])&&/^\d{2}$/.test(rel[2])&&rel[3]===threadId;
    const inbox=path.join(this.root,'incoming'),incoming=within(file,path.join(inbox,threadId));
    const workspace=typeof cwd==='string'&&path.isAbsolute(cwd)&&!/^[/\\]{2}/.test(cwd)&&within(file,path.resolve(cwd));
-   if(threadArtifacts&&(within(file,vis)&&!artifact||within(file,inbox)&&!incoming)||!workspace&&!artifact&&!incoming)throw new Error('File is outside this chat scope');
+   const roots=this.config.outputRootsByThread?.[threadId];
+   const output=Array.isArray(roots)&&roots.some(root=>typeof root==='string'&&path.isAbsolute(root)&&!/^[/\\]{2}/.test(root)&&within(file,path.resolve(root)));
+   if(threadArtifacts&&(within(file,vis)&&!artifact||within(file,inbox)&&!incoming)||!workspace&&!output&&!artifact&&!incoming)throw new Error('File is outside this chat scope');
   };
   const absolute=path.resolve(requested);permitted(absolute);
   let part=path.parse(absolute).root;for(const segment of path.relative(part,absolute).split(path.sep)){part=path.join(part,segment);if(fs.lstatSync(part).isSymbolicLink())throw new Error('Linked file paths are outside the transfer scope');}

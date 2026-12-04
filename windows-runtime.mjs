@@ -34,9 +34,9 @@ function discoverWindowsPackage(config){
  return packageRuntime(JSON.parse(result.stdout));
 }
 
-function regularFile(file){
+function regularFile(file,{allowHardLinks=false}={}){
  const stat=fs.lstatSync(file);
- if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||
+ if(!stat.isFile()||stat.isSymbolicLink()||!allowHardLinks&&stat.nlink!==1||
   fs.realpathSync(file).toLowerCase()!==path.resolve(file).toLowerCase())throw new Error('Expected a regular unlinked package file');
 }
 
@@ -62,13 +62,14 @@ export function refreshWindowsRuntime(config,{discover=discoverWindowsPackage,qu
   const candidate=await discover(config);
   if(!candidate)return false;
   regularFile(candidate.realCli);
-  regularFile(candidate.appTools);
+  // Store updates may share the adapter between registered package versions.
+  regularFile(candidate.appTools,{allowHardLinks:true});
   const hash=sha(candidate.realCli),adapterHash=sha(candidate.appTools);
   const changed=config.realCli!==candidate.realCli||config.appTools!==candidate.appTools||config.expectedCliSha256!==hash;
   if(!changed)return false;
   if(config.expectedCliSha256!==hash)await qualify(candidate.realCli,config.stateRoot);
   regularFile(candidate.realCli);
-  regularFile(candidate.appTools);
+  regularFile(candidate.appTools,{allowHardLinks:true});
   if(sha(candidate.realCli)!==hash||sha(candidate.appTools)!==adapterHash)throw new Error('Codex package changed during qualification');
   // Keep installed receipts and rollback hashes intact by refreshing only the running configuration.
   Object.assign(config,candidate,{expectedCliSha256:hash});
