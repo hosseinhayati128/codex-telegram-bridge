@@ -1,4 +1,11 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {McpClient} from '../mcp-client.mjs';
+
+test('history throttling is typed and sanitized without treating rejected writes as read failures',async()=>{
+ const client=Object.create(McpClient.prototype);
+ client.request=async()=>({isError:true,content:[{type:'text',text:'ChatGPT conversation history was rate limited. PRIVATE'}]});
+ await assert.rejects(()=>client.call('read_thread',{},'caller'),error=>error.code==='CODEX_READ_RATE_LIMITED'&&!error.message.includes('PRIVATE'));
+ await assert.rejects(()=>client.call('send_message_to_thread',{},'caller'),{code:'APP_TOOLS_REJECTED'});
+});
 test('a closed adapter fails the next request immediately with a connection error',async()=>{
  const client=Object.create(McpClient.prototype);
  client.pending=new Map();

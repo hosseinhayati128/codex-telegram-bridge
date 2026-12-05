@@ -34,6 +34,8 @@ On Windows, the service and relay rediscover the registered Codex Store package 
 
 Additional report directories can be granted per chat through `outputRootsByThread` in the local `bridge-config.json`. Map each chat ID to an array of absolute local output directories.
 
+If Codex rate limits a chat's history, the bridge waits one minute before reading that chat again. Other chats and menus keep working; commands are never replayed automatically.
+
 ## Tests
 
 Run `node --test`. The Unix socket and credential-permissions test runs on Linux.

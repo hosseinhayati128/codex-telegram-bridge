@@ -11,7 +11,7 @@ const finalMessage=i=>i.type==='agentMessage'&&i.phase==='final_answer'&&typeof 
 const replyId=(turn,item)=>`${turn.id}:${item.id}`;
 const publishedReply=i=>finalMessage(i)&&typeof i.id==='string'&&i.id;
 export class Desktop {
- constructor(config,state,notify,pinImage){Object.assign(this,{config,state,notify,pinImage});this.t=translator(()=>state.data.botLanguage);this.client=null;this.pipe=null;this.connected=false;this.opening=null;this.file=path.join(config.stateRoot,'private/desktop-connection.json');this.outbox=new Outbox(state,notify);state.data.capturedFinals??={};state.data.updatesByThread??={};state.data.progressCursors??={};state.data.replyCursors??={};for(const c of state.data.watchedChats||[])if(/^[0-9a-f-]{36}$/.test(c.id)&&typeof c.title==='string'&&typeof c.alias==='string'&&!config.chats.some(x=>x.id===c.id))config.chats.push({...c});}
+ constructor(config,state,notify,pinImage){Object.assign(this,{config,state,notify,pinImage});this.readRetryAt=new Map();this.t=translator(()=>state.data.botLanguage);this.client=null;this.pipe=null;this.connected=false;this.opening=null;this.file=path.join(config.stateRoot,'private/desktop-connection.json');this.outbox=new Outbox(state,notify);state.data.capturedFinals??={};state.data.updatesByThread??={};state.data.progressCursors??={};state.data.replyCursors??={};for(const c of state.data.watchedChats||[])if(/^[0-9a-f-]{36}$/.test(c.id)&&typeof c.title==='string'&&typeof c.alias==='string'&&!config.chats.some(x=>x.id===c.id))config.chats.push({...c});}
  async configureUpdates(threadId,value){if(!this.config.chats.some(c=>c.id===threadId)||!['quiet','progress'].includes(value))throw new Error('Invalid updates preference');
   if(value==='progress'&&this.state.data.updatesByThread[threadId]!=='progress'){const r=await this.read(threadId,RECENT_TURNS);this.state.data.progressCursors[threadId]=progressSnapshot(this.config.stateRoot,threadId,r.turns);}
   this.state.data.updatesByThread[threadId]=value;
@@ -154,12 +154,14 @@ export class Desktop {
  }
  async read(id,turnLimit=1){
   if(!this.config.chats.some(c=>c.id===id))throw new Error('Unauthorized chat');
+  if((this.readRetryAt.get(id)??0)>Date.now())throw Object.assign(new Error('Codex chat history is temporarily rate limited'),{code:'CODEX_READ_RATE_LIMITED'});
   const client=await this.connect();
   for(let limit=turnLimit,previewSize=20000;;){
    let result;
    try{
     result=await client.call('read_thread',{threadId:id,hostId:'local',turnLimit:limit,includeOutputs:false,maxOutputCharsPerItem:previewSize},this.config.callerThreadId);
    }catch(error){
+    if(error.code==='CODEX_READ_RATE_LIMITED')this.readRetryAt.set(id,Date.now()+60000);
     if(error.code!=='CODEX_READ_TOO_LARGE')throw error;
     if(limit>1)limit--;
     // Public replies stay complete when tool and command previews are omitted.
@@ -170,6 +172,7 @@ export class Desktop {
    }
    this.assertLiveEndpoint(client);
    if(result.thread?.id!==id)throw new Error('Mismatched chat');
+   this.readRetryAt.delete(id);
    this.connected=true;
    return limit===turnLimit?result:{...result,reducedTurnWindow:true};
   }
@@ -201,7 +204,7 @@ export class Desktop {
   const progressCursor=this.state.data.progressCursors[c.id],priorReplies=this.state.data.replyCursors[c.id];
   let r;
   try{r=await this.read(c.id,RECENT_TURNS);}
-  catch(error){if(error.code==='CODEX_READ_TOO_LARGE')continue;throw error;}
+  catch(error){if(['CODEX_READ_TOO_LARGE','CODEX_READ_RATE_LIMITED'].includes(error.code))continue;throw error;}
   const latest=r.turns?.[0];if(!latest)continue;
   const old=this.state.data.seen[c.id],captured=this.state.data.capturedFinals[c.id]??=[];
   const progress=this.state.data.updatesByThread[c.id]==='progress'&&progressCursor===this.state.data.progressCursors[c.id];

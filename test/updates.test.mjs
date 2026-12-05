@@ -72,7 +72,8 @@ test('an oversized single turn retries without tool previews and keeps its publi
  assert.equal(result.reducedTurnWindow,true);
 });
 
-test('an oversized watched chat cannot cancel an in-flight Recent Chats request',async()=>{
+for(const [label,errorText] of [['oversized','The response exceeds the size limit.'],['rate-limited','ChatGPT conversation history was rate limited']])
+test(`${label} watched chats cannot cancel an in-flight Recent Chats request`,async()=>{
  const f=fixture(),d=new Desktop(f.config,f.state,f.notify),client=Object.create(McpClient.prototype);
  let finishMenu,readStarted,menuStarted,releaseRead,closed=false;
  const reading=new Promise(resolve=>readStarted=resolve),menuReading=new Promise(resolve=>menuStarted=resolve),readGate=new Promise(resolve=>releaseRead=resolve);
@@ -86,7 +87,7 @@ test('an oversized watched chat cannot cancel an in-flight Recent Chats request'
   if(args.threadId===A){
    readStarted();
    await readGate;
-   return{isError:true,content:[{type:'text',text:'The response exceeds the size limit.'}]};
+   return{isError:true,content:[{type:'text',text:errorText}]};
   }
   return{content:[{type:'text',text:JSON.stringify({thread:{id:B},turns:[]})}]};
  };
@@ -101,6 +102,50 @@ test('an oversized watched chat cannot cancel an in-flight Recent Chats request'
  finishMenu();
  assert.deepEqual((await menu).rows,[{id:A,title:'Recent chat',projectId:null}]);
  assert.equal(d.connected,true);
+});
+
+test('history throttling waits before retrying only that chat and preserves its pending final reply',async t=>{
+ const f=fixture(),d=new Desktop(f.config,f.state,f.notify),client=Object.create(McpClient.prototype),reads=[];
+ let now=Date.now(),limited=true,closed=false;
+ t.mock.method(Date,'now',()=>now);
+ f.state.data.seen[A]='previous';
+ client.request=async(_method,{arguments:{threadId}})=>{
+  assert.equal(closed,false);
+  reads.push(threadId);
+  if(threadId===A&&limited)return{isError:true,content:[{type:'text',text:'ChatGPT conversation history was rate limited'}]};
+  return{content:[{type:'text',text:JSON.stringify({thread:{id:threadId},turns:threadId===A?[turn('recovered',[msg('final','recovered final','final_answer')],'completed')]:[]})}]};
+ };
+ client.close=async()=>{closed=true;};
+ d.client=client;
+ await d.poll();
+ await d.poll();
+ await assert.rejects(()=>d.read(A),{code:'CODEX_READ_RATE_LIMITED'});
+ assert.deepEqual(reads,[A,B,B]);
+ assert.equal(d.connected,true);
+ assert.equal(f.state.data.seen[A],'previous');
+ assert.deepEqual(f.sent,[]);
+ limited=false;
+ now+=60001;
+ await d.poll();
+ await d.poll();
+ assert.equal(closed,false);
+ assert.deepEqual(f.sent.map(s=>s.text.split('\n').at(-1)),['recovered final']);
+});
+
+test('a throttled read explains the temporary limit and cannot mark an unattempted command uncertain',async()=>{
+ for(const language of ['fa','en']){
+  const f=fixture();
+  f.state.data.botLanguage=language;
+  f.d.read=async()=>{throw Object.assign(new Error('throttled'),{code:'CODEX_READ_RATE_LIMITED'});};
+  f.d.sendText=Desktop.prototype.sendText.bind(f.d);
+  await f.c.update(input(1,'/last'));
+  await f.c.update(input(2,'new instruction'));
+  for(const id of [1,2]){
+   assert.equal(f.state.get(id).state,'failed');
+   assert.equal(f.state.get(id).errorCode,'CODEX_READ_RATE_LIMITED');
+  }
+  assert.ok(f.chatMessages.every(m=>typeof m.text==='string'&&(language==='fa'?m.text.includes('محدود'):m.text.includes('rate limited'))));
+ }
 });
 
 test('enabling while an older poll is in flight cannot replay progress from that stale snapshot',async()=>{const f=fixture();let release,calls=0;f.d.read=async id=>({thread:{id},turns:id!==A?[]:++calls===1?await new Promise(r=>release=r):[turn('current',[msg('baseline','baseline'),{type:'commandExecution'}])]});const polling=f.d.poll();await f.d.configureUpdates(A,'progress');release([turn('stale',[msg('before','before enabling'),{type:'commandExecution'}])]);await polling;assert.equal(f.sent.filter(s=>s.kind==='progress').length,0);});

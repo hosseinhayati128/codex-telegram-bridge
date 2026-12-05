@@ -22,6 +22,7 @@ export class McpClient {
   if(r.isError){
    const error=Object.assign(new Error('Codex App Tools rejected operation'),{code:'APP_TOOLS_REJECTED'});
    if(name==='read_thread'&&/\bresponse exceeds the size limit\b/i.test(text))error.code='CODEX_READ_TOO_LARGE';
+   if(name==='read_thread'&&/\brate limit(?:ed| exceeded)\b|\btoo many requests\b/i.test(text))error.code='CODEX_READ_RATE_LIMITED';
    throw error;
   }
   try{return JSON.parse(text);}catch{return{text};}

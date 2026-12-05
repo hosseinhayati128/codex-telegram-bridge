@@ -7,3 +7,27 @@ test('file download does not block selection, target and effort freeze before ba
 test('forwarded owner file is data, forwarded text/wrong sender/creation replies do not dispatch commands',async()=>{const f=fixture();await f.c.update(upload(1,{forward_origin:{type:'user'}}));await f.c.update(text(2,'/use sogeking'));f.release();await f.c.drainFiles();assert.equal(f.received.length,1);assert.equal(f.received[0].caption,'');await f.c.update(upload(3,{from:{id:2}}));await f.c.update(upload(4,{reply_to_message:{message_id:9}}));assert.equal(f.received.length,1);});
 test('queued transfer after process loss is uncertain and never automatically replayed',()=>{const f=fixture();f.state.begin(1,{kind:'incoming-file',threadId:A});f.state.finish(1,'queued');const restored=new State(f.state.file);assert.equal(restored.get(1).state,'uncertain');});
 test('/pause during a download preserves received bytes but prevents the subsequent native write',async()=>{const f=fixture();await f.c.update(upload(1));await f.c.update(text(2,'/pause'));f.release();await f.c.drainFiles();assert.equal(f.state.data.paused,true);assert.equal(f.calls.length,0);assert.equal(f.state.get(1).state,'failed');assert.equal(f.state.get(1).localFile,'C:/inbox/x.txt');});
+
+test('a throttled file preflight preserves received bytes and unused download buttons without replaying',async()=>{
+ const rateLimit=()=>Object.assign(new Error('throttled'),{code:'CODEX_READ_RATE_LIMITED'});
+ const incoming=fixture();
+ incoming.c.desktop.sendText=async()=>{throw rateLimit();};
+ await incoming.c.update(upload(1));
+ incoming.release();
+ await incoming.c.drainFiles();
+ assert.equal(incoming.state.get(1).state,'failed');
+ assert.equal(incoming.state.get(1).localFile,'C:/inbox/x.txt');
+ assert.match(incoming.sent.at(-1).text,/محدود/);
+ const outgoing=fixture(),ticket='AAAAAAAAAAAAAAAA';
+ const record={threadId:A,used:false,sent:false,expiresAt:Date.now()+60000};
+ outgoing.state.data.downloads={[ticket]:record};
+ outgoing.c.attachments.consume=()=>{record.used=true;};
+ outgoing.c.attachments.send=async()=>assert.fail('A throttled read cannot upload');
+ outgoing.c.desktop.read=async()=>{throw rateLimit();};
+ await outgoing.c.update({update_id:1,callback_query:{id:'1',from:{id:1},message:{chat:{id:1,type:'private'}},data:'file:'+ticket}});
+ await outgoing.c.drainFiles();
+ assert.equal(outgoing.state.get(1).state,'failed');
+ assert.equal(record.used,false);
+ assert.equal(record.sent,false);
+ assert.match(outgoing.sent.at(-1).text,/محدود/);
+});

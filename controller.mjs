@@ -5,6 +5,7 @@ import {ChatMenu} from './chat-menu.mjs';
 import {BotUi,menuButton} from './bot-ui.mjs';
 import {incomingAttachment,MAX_IN} from './attachments.mjs';import {randomBytes} from 'node:crypto';
 const EFFORTS=['low','medium','high','xhigh','max','ultra'];
+const READ_LIMIT_NOTICE='خواندن این چت موقتاً از طرف کدکس محدود شده است؛ کمی بعد دوباره تلاش کن. می‌توانی از منو یا چت دیگری استفاده کنی.';
 export class Controller {
  constructor(options){Object.assign(this,options);this.t=translator(()=>this.state.data.botLanguage);if(!['fa','en'].includes(this.state.data.botLanguage))this.state.data.botLanguage='fa';this.state.data.chatCatalog??=this.chats.map(c=>({...c}));this.state.data.modelByThread??={};this.state.data.modelMenus??={};this.state.data.effortByThread??={};this.state.data.effortMenus??={};this.state.data.updatesByThread??={};this.state.data.updatesMenus??={};this.menu=new ChatMenu(this);this.ui=new BotUi(this);this.fileTail=Promise.resolve();this.filePending=0;}
  text(text,extra){return sendText(this.api,String(this.owner.chatId),text,extra);}
@@ -41,7 +42,7 @@ export class Controller {
  drainFiles(){return this.fileTail;}
  async runFile(id,op){let ticket=op.ticket;const active=()=>{if(this.state.data.paused)throw Object.assign(new Error('Transfer paused'),{code:'PAUSED'});};try{active();if(op.kind==='incoming-file'){const received=await this.attachments.receive(op);this.state.get(id).localFile=received.path;active();this.state.dispatching(id);await this.desktop.sendText(op.threadId,received.prompt,{thinking:op.thinking,model:op.model});this.state.finish(id,'submitted');await this.text(this.t('فایل دریافت و به همان چت ارسال شد.'));}
    else{const r=await this.desktop.read(op.threadId);active();if(!ticket){ticket=this.attachments.register(op.threadId,op.path,r.thread.cwd,{forceNew:true});this.attachments.consume(ticket);}this.state.get(id).fileTicket=ticket;this.state.dispatching(id);await this.attachments.send(ticket,op.threadId,r.thread.cwd);this.state.finish(id,'submitted');}
-  }catch(error){const entry=this.state.get(id);if(entry?.state==='submitted')return;const paused=error.code==='PAUSED',record=this.state.data.downloads?.[ticket],uncertain=!paused&&entry?.state==='dispatching'&&(op.kind==='incoming-file'||record?.sent);if(paused&&record&&!record.sent)record.used=false;this.state.finish(id,uncertain?'uncertain':'failed');try{await this.text(paused?this.t('انتقال به‌علت /pause متوقف شد؛ فایل دریافت‌شده حفظ شده است. بعد از /resume می‌توانی دوباره ارسالش کنی.'):uncertain?this.t('تحویل فایل قطعی نیست؛ پیش از ارسال دوباره، چت را بررسی کن. فایل خودکار تکرار نمی‌شود.'):this.t('انتقال فایل انجام نشد؛ اندازه، مسیر مجاز یا تغییر فایل را بررسی کن. اگر فایل دریافت شده باشد، نسخهٔ محلی آن حفظ می‌شود.'));}catch{}}
+  }catch(error){const entry=this.state.get(id);if(entry?.state==='submitted')return;const paused=error.code==='PAUSED',rateLimited=error.code==='CODEX_READ_RATE_LIMITED',record=this.state.data.downloads?.[ticket],uncertain=!paused&&!rateLimited&&entry?.state==='dispatching'&&(op.kind==='incoming-file'||record?.sent);if((paused||rateLimited)&&record&&!record.sent)record.used=false;if(rateLimited)entry.errorCode=error.code;this.state.finish(id,uncertain?'uncertain':'failed');try{await this.text(rateLimited?this.t(READ_LIMIT_NOTICE):paused?this.t('انتقال به‌علت /pause متوقف شد؛ فایل دریافت‌شده حفظ شده است. بعد از /resume می‌توانی دوباره ارسالش کنی.'):uncertain?this.t('تحویل فایل قطعی نیست؛ پیش از ارسال دوباره، چت را بررسی کن. فایل خودکار تکرار نمی‌شود.'):this.t('انتقال فایل انجام نشد؛ اندازه، مسیر مجاز یا تغییر فایل را بررسی کن. اگر فایل دریافت شده باشد، نسخهٔ محلی آن حفظ می‌شود.'));}catch{}}
  }
  resolveChat(value){const chat=this.state.data.chatCatalog.find(c=>c.alias===value||c.id===value)||this.chats.find(c=>c.alias===value||c.id===value);if(!chat||(!this.chats.some(c=>c.id===chat.id)&&!this.state.data.chatListActive?.includes(chat.id)))throw new Error('Unknown chat; refresh /threads');return {...chat};}
  rememberChats(rows){const catalog=this.state.data.chatCatalog;
@@ -120,12 +121,12 @@ export class Controller {
     if(operation.panelId&&['pause','resume'].includes(operation.kind))try{await this.ui.show('control',operation.panelId);notice='';}catch{}
    }
   }catch(error){
-   const code=/^(?:APP_TOOLS_[A-Z_]+|CODEX_READ_TOO_LARGE)$/.test(error.code??'')?error.code:
+   const code=/^(?:APP_TOOLS_[A-Z_]+|CODEX_READ_(?:TOO_LARGE|RATE_LIMITED))$/.test(error.code??'')?error.code:
     Number.isInteger(error.telegramCode)?'TELEGRAM_'+error.telegramCode:
     error.message==='Telegram connection failed; write was not retried'?'TELEGRAM_CONNECTION':'OPERATION_FAILED';
    this.state.get(id).errorCode=code;
-   const uncertain=this.state.get(id)?.state==='dispatching';if(operation.kind==='create-chat'&&uncertain&&this.state.data.pendingCreation)this.state.data.pendingCreation.state='uncertain';this.state.finish(id,uncertain?'uncertain':'failed');
-   notice=uncertain?this.t('تحویل دستور یا پاسخ قطعی نیست؛ پیش از ارسال دوباره، خود چت را بررسی کن. هیچ اجرای خودکاری تکرار نمی‌شود.'):this.t('کدکس فعلاً در دسترس نیست یا درخواست بسته شده است. /status را بررسی کن.');
+   const rateLimited=code==='CODEX_READ_RATE_LIMITED',uncertain=!rateLimited&&this.state.get(id)?.state==='dispatching';if(operation.kind==='create-chat'&&uncertain&&this.state.data.pendingCreation)this.state.data.pendingCreation.state='uncertain';this.state.finish(id,uncertain?'uncertain':'failed');
+   notice=rateLimited?this.t(READ_LIMIT_NOTICE):uncertain?this.t('تحویل دستور یا پاسخ قطعی نیست؛ پیش از ارسال دوباره، خود چت را بررسی کن. هیچ اجرای خودکاری تکرار نمی‌شود.'):this.t('کدکس فعلاً در دسترس نیست یا درخواست بسته شده است. /status را بررسی کن.');
   }
   if(notice){
    const extra=['select','status','last','pause','resume','stop','requests','set-model','set-effort','set-updates','files-menu'].includes(operation.kind)?{reply_markup:{inline_keyboard:[[menuButton(this.t)]]}}:{};
