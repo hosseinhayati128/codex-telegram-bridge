@@ -2,6 +2,8 @@
 
 Control selected local Codex Desktop chats from a paired Telegram account. The bridge provides chat navigation, final replies, optional progress, files, effort settings, and supported native questions and approvals.
 
+Choosing a chat with its button or `/use` sends its latest published answer with download buttons for allowed local files. `/last` uses the same preview. The chosen chat stays selected if its latest reply is temporarily unavailable.
+
 ## Ubuntu Desktop
 
 Install the official ChatGPT desktop app, Node.js 24.5 or later, and bubblewrap. From this checkout, run `node --use-env-proxy ubuntu/setup.mjs`. The installer prompts for an existing local chat and pairs the bot. Follow the [Persian setup guide](README-Ubuntu.fa.md) from the setup step onward.
@@ -35,6 +37,8 @@ On Windows, the service and relay rediscover the registered Codex Store package 
 Additional report directories can be granted per chat through `outputRootsByThread` in the local `bridge-config.json`. Map each chat ID to an array of absolute local output directories.
 
 If Codex rate limits a chat's history, the bridge waits one minute before reading that chat again. Other chats and menus keep working; commands are never replayed automatically.
+
+File and photo uploads have a 90-second deadline. Normal bot requests keep their shorter deadlines. An upload with no acknowledgement is not retried automatically; use a fresh download button to request another attempt.
 
 ## Tests
 

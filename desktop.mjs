@@ -191,14 +191,15 @@ export class Desktop {
   }
   return c.call('send_message_to_thread',{threadId:id,hostId:'local',prompt:text,...(model?{model}:{}),...(thinking?{thinking}:{})},this.config.callerThreadId);
  }
- async lastAnswer(id){
+ async lastAnswer(id){return (await this.lastReply(id)).text;}
+ async lastReply(id){
   const r=await this.read(id,3);
   for(const turn of r.turns??[]){
    const terminal=terminalTurn(turn);
    const final=turn.items?.findLast((item,index,items)=>finalMessage(item)&&(terminal||index<items.length-1));
-   if(final)return final.text;
+   if(final)return{text:final.text,cwd:r.thread?.cwd};
   }
-  return this.t('هنوز پاسخ نهایی کامل‌شده‌ای پیدا نشد.');
+  return{text:this.t('هنوز پاسخ نهایی کامل‌شده‌ای پیدا نشد.'),cwd:r.thread?.cwd};
  }
  async poll(){try{for(const c of this.config.chats){
   const progressCursor=this.state.data.progressCursors[c.id],priorReplies=this.state.data.replyCursors[c.id];

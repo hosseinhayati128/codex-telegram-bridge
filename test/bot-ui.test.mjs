@@ -15,7 +15,7 @@ function fixture(){
  const state=new State(path.join(fs.mkdtempSync(path.join(root,'case-')),'state.json'));
  const calls=[],dispatches=[],chats=[{id:A,alias:'this',title:'A <b> & help'},{id:B,alias:'sogeking',title:'B'}];
  const api={call:async(method,args)=>{calls.push({method,args});return{message_id:calls.length};},document:async()=>{}};
- const desktop={listProjects:async()=>[],sendText:async(...args)=>dispatches.push(args),lastAnswer:async id=>'final for '+id};
+ const desktop={listProjects:async()=>[],sendText:async(...args)=>dispatches.push(args),lastReply:async id=>({text:'final for '+id})};
  const c=new Controller({state,chats,api,desktop,owner:{userId:1,chatId:1},native:{prepare:()=>null,active:new Map()},status:()=> 'Telegram & Codex ready'});
  return{c,state,api,calls,dispatches,last:()=>calls.at(-1)};
 }

@@ -108,6 +108,7 @@ const english={
   "درخواست‌های بومی باز در تلگرام: {0}. برای پاسخ، از همان پیام سؤال یا تأیید استفاده کن.": "Open native requests in Telegram: {0}. Use the original question or approval message to answer.",
   "تحویل دستور یا پاسخ قطعی نیست؛ پیش از ارسال دوباره، خود چت را بررسی کن. هیچ اجرای خودکاری تکرار نمی‌شود.": "Instruction or answer delivery is uncertain; check the chat before sending again. No operation will be repeated automatically.",
   "کدکس فعلاً در دسترس نیست یا درخواست بسته شده است. /status را بررسی کن.": "Codex is unavailable or the request has closed. Check /status.",
+  "چت انتخاب شد، ولی دریافت آخرین پاسخ فعلاً ممکن نیست؛ کمی بعد /last را بفرست.": "The chat was selected, but its latest reply could not be fetched. Try /last again shortly.",
   "خواندن این چت موقتاً از طرف کدکس محدود شده است؛ کمی بعد دوباره تلاش کن. می‌توانی از منو یا چت دیگری استفاده کنی.": "Codex temporarily rate limited this chat's history. Try again later. You can still use the menus or another chat.",
   "🕘 پنج چت اخیر از همهٔ پروژه‌ها": "🕘 Five recent chats across projects",
   "پروژه‌های قبلی": "Previous projects",

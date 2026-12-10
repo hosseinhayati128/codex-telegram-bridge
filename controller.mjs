@@ -9,6 +9,12 @@ const READ_LIMIT_NOTICE='خواندن این چت موقتاً از طرف کد�
 export class Controller {
  constructor(options){Object.assign(this,options);this.t=translator(()=>this.state.data.botLanguage);if(!['fa','en'].includes(this.state.data.botLanguage))this.state.data.botLanguage='fa';this.state.data.chatCatalog??=this.chats.map(c=>({...c}));this.state.data.modelByThread??={};this.state.data.modelMenus??={};this.state.data.effortByThread??={};this.state.data.effortMenus??={};this.state.data.updatesByThread??={};this.state.data.updatesMenus??={};this.menu=new ChatMenu(this);this.ui=new BotUi(this);this.fileTail=Promise.resolve();this.filePending=0;}
  text(text,extra){return sendText(this.api,String(this.owner.chatId),text,extra);}
+ async sendLastAnswer(threadId){
+  const {text,cwd}=await this.desktop.lastReply(threadId),heading=this.chats.find(c=>c.id===threadId)?.title??'';
+  const formatted=formatCodexText(heading+'\n\n'+text,heading);
+  const keys=this.attachments&&formatted.files.length?this.attachments.buttons(threadId,text,cwd,formatted.files):[];
+  return sendCodexText(this.api,String(this.owner.chatId),formatted,{reply_markup:{inline_keyboard:[...keys,[menuButton(this.t)]]}});
+ }
  selected(){return this.chats.find(c=>c.alias===this.state.data.selected)||this.chats[0];}
  thinking(threadId){const value=this.state.data.effortByThread[threadId];return EFFORTS.includes(value)?value:undefined;}
  model(threadId){const value=this.state.data.modelByThread[threadId];return typeof value==='string'&&/^[-a-zA-Z0-9._:/]{1,128}$/.test(value)?value:undefined;}
@@ -72,7 +78,7 @@ export class Controller {
   }catch{this.state.begin(id,{kind:'rejected-input'});this.state.finish(id,'rejected');await this.text(this.t('این پیام یا دکمه قابل اجرا نیست؛ سؤال ممکن است بسته شده باشد. /status و /help را بررسی کن.'));return;}
   if(!this.state.begin(id,operation))return;
   if(u.callback_query)try{await this.api.call('answerCallbackQuery',{callback_query_id:u.callback_query.id,text:this.t('دریافت شد')});}catch{}
-  let notice='',heading='';
+  let notice='';
   try{
    if(operation.kind==='command'){
     this.state.dispatching(id);await this.desktop.sendText(operation.threadId,operation.text,{thinking:operation.thinking,model:operation.model});this.state.finish(id,'submitted');notice=this.t`دستور به «${this.chats.find(c=>c.id===operation.threadId).title}» فرستاده شد.`;
@@ -91,7 +97,12 @@ export class Controller {
    }else{
     switch(operation.kind){
      case 'partial':notice=this.t('این پاسخ ثبت شد؛ سؤال‌های دیگر را هم پاسخ بده.');break;
-     case 'select':this.menu.cancelCreation();if(!this.chats.some(c=>c.id===operation.chat.id))await this.desktop.watchChat(operation.chat);this.state.data.selected=operation.chat.alias;notice=this.t`چت انتخاب شد: ${this.selected().title}`;break;
+     case 'select':
+      this.menu.cancelCreation();if(!this.chats.some(c=>c.id===operation.chat.id))await this.desktop.watchChat(operation.chat);
+      this.state.data.selected=operation.chat.alias;this.state.finish(id,'handled');
+      await this.text(this.t`چت انتخاب شد: ${operation.chat.title}`,{reply_markup:{inline_keyboard:[[menuButton(this.t)]]}});
+      await this.sendLastAnswer(operation.chat.id);
+      return;
      case 'set-language':this.state.data.botLanguage=operation.value;this.state.save();await this.ui.show('settings',operation.panelId);try{await this.ui.registerCommands();}catch{}break;
      case 'panel':await this.ui.show(operation.screen,operation.panelId);break;
      case 'threads':case 'projects':await this.menu.home();break;
@@ -104,13 +115,8 @@ export class Controller {
      case 'set-updates':await this.desktop.configureUpdates(operation.threadId,operation.value);notice=this.t`اعلان‌های «${this.chats.find(c=>c.id===operation.threadId)?.title}»: ${this.updatesLabel(operation.threadId)}. انتخاب برای همین چت ذخیره شد.`;break;
      case 'set-effort':if(operation.value!=='default'&&this.model(operation.threadId)){const selected=(await this.desktop.listModels()).find(m=>m.id===this.model(operation.threadId));if(!selected?.efforts.includes(operation.value)){notice=this.t('این سطح تلاش برای مدل انتخاب‌شده پشتیبانی نمی‌شود؛ /effort را باز کن.');break;}}if(operation.value==='default')delete this.state.data.effortByThread[operation.threadId];else this.state.data.effortByThread[operation.threadId]=operation.value;notice=this.t`effort تلگرام برای «${this.chats.find(c=>c.id===operation.threadId)?.title}»: ${this.thinking(operation.threadId)||this.t('پیروی از Codex')}. از پیام بعدی همان چت اعمال می‌شود.`;break;
      case 'file-notice':notice=operation.message;break;
-     case 'files-menu':{if(!this.attachments)throw new Error('Files unavailable');const r=await this.desktop.read(operation.threadId),text=await this.desktop.lastAnswer(operation.threadId),title=this.chats.find(c=>c.id===operation.threadId)?.title;this.attachments.buttons(operation.threadId,text,r.thread.cwd);const keys=this.attachments.list(operation.threadId);if(keys.length)await this.api.call('sendMessage',{chat_id:String(this.owner.chatId),text:this.t`📎 فایل‌های خروجی «${title}»\n\nبرای دریافت، نام فایل را بزن.`,reply_markup:{inline_keyboard:[...keys,[menuButton(this.t)]]}});else notice=this.t`فایل خروجی قابل دریافت برای «${title}» پیدا نشد. برای یک فایل از چت انتخاب‌شده می‌توانی /get و مسیر کامل را بفرستی.`;break;}
-     case 'last':{
-      const answer=await this.desktop.lastAnswer(operation.threadId);
-      heading=this.chats.find(c=>c.id===operation.threadId)?.title??'';
-      notice=heading+'\n\n'+answer;
-      break;
-     }
+     case 'files-menu':{if(!this.attachments)throw new Error('Files unavailable');const {text,cwd}=await this.desktop.lastReply(operation.threadId),title=this.chats.find(c=>c.id===operation.threadId)?.title;this.attachments.buttons(operation.threadId,text,cwd);const keys=this.attachments.list(operation.threadId);if(keys.length)await this.api.call('sendMessage',{chat_id:String(this.owner.chatId),text:this.t`📎 فایل‌های خروجی «${title}»\n\nبرای دریافت، نام فایل را بزن.`,reply_markup:{inline_keyboard:[...keys,[menuButton(this.t)]]}});else notice=this.t`فایل خروجی قابل دریافت برای «${title}» پیدا نشد. برای یک فایل از چت انتخاب‌شده می‌توانی /get و مسیر کامل را بفرستی.`;break;}
+     case 'last':await this.sendLastAnswer(operation.threadId);break;
      case 'status':notice=this.t('مدل تلگرام: ')+(this.model(this.selected().id)||this.t('پیروی از Codex'))+'\n'+this.t`${this.status()}\nچت انتخابی: ${this.selected().title}\neffort تلگرام: ${this.thinking(this.selected().id)||this.t('پیروی از Codex')}\nاعلان‌ها: ${this.updatesLabel(this.selected().id)}\nفایل‌های در صف: ${this.filePending}\nکنترل: ${this.state.data.paused?this.t('متوقف'):this.t('فعال')}\nعملیات با تحویل نامشخص: ${Object.values(this.state.data.journal).filter(x=>x.state==='uncertain').length}`;break;
      case 'pause':case 'stop':this.state.data.paused=true;notice=this.t('ارسال دستور و پاسخ از تلگرام متوقف شد؛ اعلان‌ها ادامه دارند. برای فعال‌کردن /resume را بفرست.');break;
      case 'resume':this.state.data.paused=false;notice=this.t('کنترل از تلگرام فعال شد.');break;
@@ -125,13 +131,13 @@ export class Controller {
     Number.isInteger(error.telegramCode)?'TELEGRAM_'+error.telegramCode:
     error.message==='Telegram connection failed; write was not retried'?'TELEGRAM_CONNECTION':'OPERATION_FAILED';
    this.state.get(id).errorCode=code;
-   const rateLimited=code==='CODEX_READ_RATE_LIMITED',uncertain=!rateLimited&&this.state.get(id)?.state==='dispatching';if(operation.kind==='create-chat'&&uncertain&&this.state.data.pendingCreation)this.state.data.pendingCreation.state='uncertain';this.state.finish(id,uncertain?'uncertain':'failed');
-   notice=rateLimited?this.t(READ_LIMIT_NOTICE):uncertain?this.t('تحویل دستور یا پاسخ قطعی نیست؛ پیش از ارسال دوباره، خود چت را بررسی کن. هیچ اجرای خودکاری تکرار نمی‌شود.'):this.t('کدکس فعلاً در دسترس نیست یا درخواست بسته شده است. /status را بررسی کن.');
+   const rateLimited=code==='CODEX_READ_RATE_LIMITED',selectionHandled=operation.kind==='select'&&this.state.get(id)?.state==='handled',uncertain=!rateLimited&&this.state.get(id)?.state==='dispatching';if(operation.kind==='create-chat'&&uncertain&&this.state.data.pendingCreation)this.state.data.pendingCreation.state='uncertain';this.state.finish(id,selectionHandled?'handled':uncertain?'uncertain':'failed');
+   notice=rateLimited?this.t(READ_LIMIT_NOTICE):selectionHandled?this.t('چت انتخاب شد، ولی دریافت آخرین پاسخ فعلاً ممکن نیست؛ کمی بعد /last را بفرست.'):uncertain?this.t('تحویل دستور یا پاسخ قطعی نیست؛ پیش از ارسال دوباره، خود چت را بررسی کن. هیچ اجرای خودکاری تکرار نمی‌شود.'):this.t('کدکس فعلاً در دسترس نیست یا درخواست بسته شده است. /status را بررسی کن.');
+   if(selectionHandled)notice=operation.chat.title+'\n\n'+notice;
   }
   if(notice){
    const extra=['select','status','last','pause','resume','stop','requests','set-model','set-effort','set-updates','files-menu'].includes(operation.kind)?{reply_markup:{inline_keyboard:[[menuButton(this.t)]]}}:{};
-   if(heading)await sendCodexText(this.api,String(this.owner.chatId),formatCodexText(notice,heading),extra);
-   else await this.text(notice,extra);
+   await this.text(notice,extra);
   }
  }
 }

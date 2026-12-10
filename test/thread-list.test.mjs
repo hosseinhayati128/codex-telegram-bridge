@@ -3,7 +3,7 @@ import {Controller} from '../controller.mjs';import {Desktop} from '../desktop.m
 const A='10000000-0000-4000-8000-000000000001',B='10000000-0000-4000-8000-000000000004',C='10000000-0000-4000-8000-000000000005';
 const row=(id,title)=>({id,title,kind:'codex',hostId:'local'});
 function fixture(){const root=path.resolve(import.meta.dirname,'../private/test-threads');fs.mkdirSync(root,{recursive:true});const state=new State(path.join(fs.mkdtempSync(path.join(root,'case-')),'state.json')),chats=[{id:A,alias:'this',title:'Current'}],sent=[],calls=[],watched=[];let rows=[row(A,'Current'),row(B,'New one')];
- const desktop={listProjects:async()=>[],listChatPage:async()=>({rows,continuation:null}),watchChat:async chat=>{if(!chats.some(c=>c.id===chat.id))chats.push(chat);watched.push(chat.id);},sendText:async(id,text)=>calls.push({id,text})};
+ const desktop={lastReply:async()=>({text:'done'}),listProjects:async()=>[],listChatPage:async()=>({rows,continuation:null}),watchChat:async chat=>{if(!chats.some(c=>c.id===chat.id))chats.push(chat);watched.push(chat.id);},sendText:async(id,text)=>calls.push({id,text})};
  const c=new Controller({state,chats,desktop,native:{prepare:()=>null,active:new Map()},owner:{userId:1,chatId:1},api:{call:async(method,args)=>{sent.push({method,args});return{message_id:sent.length};},document:async()=>{}},status:()=> 'ready'});
  return{c,state,sent,calls,watched,setRows:r=>rows=r};}
 const update=(id,text)=>({update_id:id,message:{from:{id:1},chat:{id:1,type:'private'},date:Math.floor(Date.now()/1000),text}});

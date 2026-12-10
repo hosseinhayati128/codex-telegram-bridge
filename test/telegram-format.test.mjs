@@ -117,7 +117,7 @@ test('file citations in another chat’s artifacts stay readable without offerin
 test('/last reuses the formatter and keeps the menu button',async t=>{
  const f=fixture(t),c=new Controller({
   state:f.state,chats:f.config.chats,api:f.files.api,owner:{userId:42,chatId:42},
-  desktop:{lastAnswer:async()=>'[Release]('+link+')'},
+  desktop:{lastReply:async()=>({text:'[Release]('+link+')'})},
   native:{prepare:()=>null,active:new Map()},
  });
  await c.update({update_id:1,message:{from:{id:42},chat:{id:42,type:'private'},text:'/last'}});
