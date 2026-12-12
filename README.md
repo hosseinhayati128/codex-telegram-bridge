@@ -42,4 +42,6 @@ File and photo uploads have a 90-second deadline. Normal bot requests keep their
 
 ## Tests
 
+For Windows, build the supervisor with `powershell -NoProfile -File .\build-supervisor.ps1` before qualification and installation. It uses the Windows application subsystem so the scheduled background service does not open a terminal window. The CLI shim and pipe helpers still use console I/O for their protocols.
+
 Run `node --test`. The Unix socket and credential-permissions test runs on Linux.
