@@ -28,17 +28,43 @@ Open `/menu` → Settings → Model, or send `/model`, to choose a model for the
 
 Open `/menu` → Settings → Bot language and choose **فارسی** or **English**. Persian remains the default. The saved choice applies to this bot’s menus, help, notices, and approval controls across chats. ChatGPT replies, chat titles, original questions/options, and file contents keep their own language. Previously sent Telegram messages keep their original text.
 
+## Project output directories
+
+Grant additional report directories to a project through `outputRootsByWorkspace` in the local `bridge-config.json`. Map the absolute workspace path (the chat's `cwd`) to an array of absolute local physical output directories. For example:
+
+```json
+{
+  "outputRootsByWorkspace": {
+    "C:/work/project": ["C:/exports/project"]
+  }
+}
+```
+
+On Ubuntu, use the machine's own paths instead:
+
+```json
+{
+  "outputRootsByWorkspace": {
+    "/home/alice/work/project": ["/home/alice/exports/project"]
+  }
+}
+```
+
+The setting is optional; existing configurations keep working. Regular files inside the workspace already use its existing permissions. Add a grant when the project exports files outside its workspace or through a directory alias. The local `bridge-config.json` is ignored by Git, so updating the checkout does not copy another machine's drive letters, home directory or grants.
+
+Every current and future chat with that exact normalized workspace path can offer its linked output files for download, including PDFs, CSVs and ZIPs. Windows paths are case-insensitive; Ubuntu paths are case-sensitive. Nested workspaces and other projects do not inherit grants. Grant only the project's export directories; do not grant an entire drive or Downloads directory. The existing `outputRootsByThread` map remains available for additional per-chat exceptions, and download buttons remain bound to their originating chat.
+
+Workspace directory aliases are accepted only when the resolved file lies in a configured physical output root for the workspace or chat. File symlinks, chained directory aliases, private files and network targets stay blocked.
+
+If Codex rate limits a chat's history, the bridge waits one minute before reading that chat again. Other chats and menus keep working; commands are never replayed automatically.
+
+File and photo uploads have a 90-second deadline. Normal bot requests keep their shorter deadlines. An upload with no acknowledgement is not retried automatically; use a fresh download button to request another attempt.
+
 ## Windows source
 
 The Windows launcher, broker, supervisor, and installation helpers are retained as source. Fresh Windows provisioning requires local Codex paths, a qualified build, and locally prepared DPAPI pairing files. The installed Windows configuration is machine-specific.
 
 On Windows, the service and relay rediscover the registered Codex Store package at startup. If an app update removes the saved CLI or App Tools adapter, the service also retries discovery when reconnecting. A changed CLI is accepted only from the registered OpenAI.Codex Store package under WindowsApps after a Windows sandbox command, app-server initialization, and a read-only model-list check succeed. The refresh affects the running configuration, so the installation receipt and rollback hashes remain valid. Custom CLI installations use their explicitly qualified configuration.
-
-Additional report directories can be granted per chat through `outputRootsByThread` in the local `bridge-config.json`. Map each chat ID to an array of absolute local output directories.
-
-If Codex rate limits a chat's history, the bridge waits one minute before reading that chat again. Other chats and menus keep working; commands are never replayed automatically.
-
-File and photo uploads have a 90-second deadline. Normal bot requests keep their shorter deadlines. An upload with no acknowledgement is not retried automatically; use a fresh download button to request another attempt.
 
 ## Tests
 

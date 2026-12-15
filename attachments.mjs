@@ -17,6 +17,11 @@ export function safeFilename(input,maxBytes=Infinity){
  return result.replace(/[. ]+$/g,'')||'attachment.bin';
 }
 const within=(file,base)=>{const rel=path.relative(base,file);return !path.isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+path.sep);};
+const localAbsolutePath=file=>typeof file==='string'&&path.isAbsolute(file)&&!/^[/\\]{2}/.test(file);
+function firstLink(file){
+ let part=path.parse(file).root;
+ for(const segment of path.relative(part,file).split(path.sep)){part=path.join(part,segment);if(fs.lstatSync(part).isSymbolicLink())return part;}
+}
 function readFile(file,expected){
  const fd=fs.openSync(file.path,expected?fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0):'r');
  try{
@@ -51,17 +56,33 @@ export class Attachments {
  }
  resolve(threadId,input,cwd,{threadArtifacts=false}={}){let requested=String(input||'').trim();if(requested.startsWith('file:')){try{requested=fileURLToPath(requested);}catch{throw new Error('Invalid file path');}}if(!path.isAbsolute(requested)||/^[\\/]{2}/.test(requested)||/^[a-z]+:\/\//i.test(requested)||/[\x00-\x1f]/.test(requested)||requested.slice(2).includes(':'))throw new Error('Invalid local file path');
   const vis=path.join(this.codexHome,'visualizations');
+  const threadRoots=this.config.outputRootsByThread?.[threadId];
+  const workspaceKey=localAbsolutePath(cwd)?path.resolve(cwd):null;
+  const workspaceRoots=workspaceKey?Object.entries(this.config.outputRootsByWorkspace??{}).flatMap(([workspace,roots])=>
+   localAbsolutePath(workspace)&&path.relative(path.resolve(workspace),workspaceKey)===''&&Array.isArray(roots)?roots:[]):[];
+  const roots=[...(Array.isArray(threadRoots)?threadRoots:[]),...workspaceRoots];
+  const outputAllowed=file=>roots.some(root=>localAbsolutePath(root)&&within(file,path.resolve(root)));
   const permitted=file=>{const parts=file.split(/[\\/]/);if(within(file,path.join(this.config.stateRoot,'private'))||parts.some(p=>/^(\.ssh|\.aws|\.azure|\.gnupg|\.git)$/i.test(p)))throw new Error('Protected private file');if(within(file,this.codexHome)&&!within(file,vis))throw new Error('Protected Codex private file');
    const rel=path.relative(vis,file).split(path.sep),artifact=rel.length>=5&&/^\d{4}$/.test(rel[0])&&/^\d{2}$/.test(rel[1])&&/^\d{2}$/.test(rel[2])&&rel[3]===threadId;
    const inbox=path.join(this.root,'incoming'),incoming=within(file,path.join(inbox,threadId));
-   const workspace=typeof cwd==='string'&&path.isAbsolute(cwd)&&!/^[/\\]{2}/.test(cwd)&&within(file,path.resolve(cwd));
-   const roots=this.config.outputRootsByThread?.[threadId];
-   const output=Array.isArray(roots)&&roots.some(root=>typeof root==='string'&&path.isAbsolute(root)&&!/^[/\\]{2}/.test(root)&&within(file,path.resolve(root)));
-   if(threadArtifacts&&(within(file,vis)&&!artifact||within(file,inbox)&&!incoming)||!workspace&&!output&&!artifact&&!incoming)throw new Error('File is outside this chat scope');
+   const workspace=workspaceKey&&within(file,workspaceKey);
+   if(threadArtifacts&&(within(file,vis)&&!artifact||within(file,inbox)&&!incoming)||!workspace&&!outputAllowed(file)&&!artifact&&!incoming)throw new Error('File is outside this chat scope');
   };
-  const absolute=path.resolve(requested);permitted(absolute);
-  let part=path.parse(absolute).root;for(const segment of path.relative(part,absolute).split(path.sep)){part=path.join(part,segment);if(fs.lstatSync(part).isSymbolicLink())throw new Error('Linked file paths are outside the transfer scope');}
-  const real=fs.realpathSync(absolute);permitted(real);const stat=fs.statSync(real);if(!stat.isFile()||stat.size>MAX_OUT)throw new Error('Not a regular file or exceeds upload limit');return{path:real,name:path.basename(real),size:stat.size,mtimeMs:stat.mtimeMs};
+  let absolute=path.resolve(requested);permitted(absolute);
+  const link=firstLink(absolute);
+  if(link){
+   // Follow a directory alias only to an unlinked, explicitly allowed output destination.
+   const target=link===absolute?null:fs.readlinkSync(link);
+   if(!target||/^[/\\]{2}/.test(target))throw new Error('Linked file paths are outside the transfer scope');
+   const destination=path.resolve(path.dirname(link),target,path.relative(link,absolute));
+   if(!outputAllowed(destination)||/[\x00-\x1f]/.test(destination)||destination.slice(2).includes(':'))throw new Error('Linked file paths are outside the transfer scope');
+   permitted(destination);
+   if(firstLink(destination))throw new Error('Linked file paths are outside the transfer scope');
+   absolute=destination;
+  }
+  const real=fs.realpathSync(absolute);permitted(real);
+  if(link&&!outputAllowed(real))throw new Error('Linked file paths are outside the transfer scope');
+  const stat=fs.statSync(real);if(!stat.isFile()||stat.size>MAX_OUT)throw new Error('Not a regular file or exceeds upload limit');return{path:real,name:path.basename(real),size:stat.size,mtimeMs:stat.mtimeMs};
  }
  register(threadId,input,cwd,{forceNew=false,threadArtifacts=false}={}){const file=this.resolve(threadId,input,cwd,{threadArtifacts}),records=this.state.data.downloads;for(const[t,r]of Object.entries(records)){if(r.expiresAt<Date.now())delete records[t];else if(!forceNew&&!r.used&&!r.sent&&r.threadId===threadId&&r.path===file.path&&r.size===file.size&&r.mtimeMs===file.mtimeMs)return t;}while(Object.keys(records).length>=128)delete records[Object.keys(records)[0]];const ticket=randomBytes(12).toString('base64url');records[ticket]={...file,threadId,expiresAt:Date.now()+24*3600000,used:false,sent:false};this.state.save();return ticket;}
  consume(ticket){const r=this.state.data.downloads[ticket];if(!r||r.used||r.expiresAt<Date.now())throw new Error('Stale or used file button');r.used=true;this.state.save();return {...r};}

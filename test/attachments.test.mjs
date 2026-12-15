@@ -38,6 +38,129 @@ test('configured output roots cannot grant private, relative, or network file ac
  assert.throws(()=>f.files.register(A,f.state.file,f.cwd),/private|protected/i);
 });
 
+const directoryAlias=(target,alias)=>fs.symlinkSync(target,alias,process.platform==='win32'?'junction':'dir');
+
+test('workspace output roots serve current and future chats without per-chat grants',async()=>{
+ const f=fixture(),output=path.join(f.root,'shared-output'),alias=path.join(f.cwd,'output');
+ fs.mkdirSync(output);directoryAlias(output,alias);
+ f.files.config.outputRootsByWorkspace={[f.cwd]:[output]};
+ const ids=[A,'10000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000003'];
+ for(const [index,thread] of ids.entries()){
+  const file=path.join(output,'report-'+index+'.pdf'),published=path.join(alias,path.basename(file)),bytes=Buffer.from('%PDF-report-'+index);
+  fs.writeFileSync(file,bytes);
+  const buttons=f.files.buttons(thread,`[report](<${published}>)`,f.cwd);
+  assert.equal(buttons.length,1);
+  const ticket=buttons[0][0].callback_data.slice(5);
+  f.files.consume(ticket);await f.files.send(ticket,thread,f.cwd);
+  assert.deepEqual(f.sent.at(-1).bytes,bytes);
+ }
+});
+
+test('a shared output grant belongs to the exact workspace rather than the chat ID or a path prefix',()=>{
+ const f=fixture(),output=path.join(f.root,'shared-output'),file=path.join(output,'report.pdf');
+ fs.mkdirSync(output);fs.writeFileSync(file,'report');
+ f.files.config.outputRootsByWorkspace={[f.cwd]:[output]};
+ assert.equal(f.files.resolve(A,file,f.cwd).name,'report.pdf');
+ for(const cwd of [f.cwd+'-other',path.join(f.cwd,'nested-project'),path.join(f.root,'different-workspace'),undefined])assert.throws(()=>f.files.resolve(A,file,cwd),/scope/i);
+});
+
+test('workspace keys accept normalized local paths and ignore malformed or network grants',()=>{
+ const f=fixture(),output=path.join(f.root,'shared-output'),file=path.join(output,'report.pdf');
+ fs.mkdirSync(output);fs.writeFileSync(file,'report');
+ const key=(process.platform==='win32'?f.cwd.toUpperCase():f.cwd)+path.sep+'.'+path.sep;
+ f.files.config.outputRootsByWorkspace={[key]:[output]};
+ assert.equal(f.files.resolve(A,file,f.cwd).name,'report.pdf');
+ for(const grants of [{'relative-workspace':[output]},{'\\\\server\\workspace':[output]},{[f.cwd]:output},{[f.cwd]:['relative-output','\\\\server\\output',null]}]){
+  f.files.config.outputRootsByWorkspace=grants;
+  assert.throws(()=>f.files.resolve(A,file,f.cwd),/scope/i);
+ }
+});
+
+test('per-chat output exceptions remain additional to shared workspace exports',()=>{
+ const f=fixture(),shared=path.join(f.root,'shared-output'),extra=path.join(f.root,'one-chat-output'),other='10000000-0000-4000-8000-000000000002';
+ fs.mkdirSync(shared);fs.mkdirSync(extra);fs.writeFileSync(path.join(shared,'shared.pdf'),'shared');fs.writeFileSync(path.join(extra,'extra.pdf'),'extra');
+ f.files.config.outputRootsByWorkspace={[f.cwd]:[shared]};f.files.config.outputRootsByThread={[A]:[extra]};
+ assert.equal(f.files.resolve(other,path.join(shared,'shared.pdf'),f.cwd).name,'shared.pdf');
+ assert.equal(f.files.resolve(A,path.join(extra,'extra.pdf'),f.cwd).name,'extra.pdf');
+ assert.throws(()=>f.files.resolve(other,path.join(extra,'extra.pdf'),f.cwd),/scope/i);
+});
+
+test('sharing project exports cannot use another chat download ticket',async()=>{
+ const f=fixture(),output=path.join(f.root,'shared-output'),file=path.join(output,'report.pdf'),other='10000000-0000-4000-8000-000000000002';
+ fs.mkdirSync(output);fs.writeFileSync(file,'shared report');
+ f.files.config.outputRootsByWorkspace={[f.cwd]:[output]};
+ const ticket=f.files.register(A,file,f.cwd);f.files.consume(ticket);
+ await assert.rejects(()=>f.files.send(ticket,other,f.cwd),/stale/i);assert.equal(f.sent.length,0);
+ await f.files.send(ticket,A,f.cwd);assert.equal(f.sent[0].bytes.toString(),'shared report');
+});
+
+test('workspace export roots cannot expose private state or another chat artifacts',()=>{
+ const f=fixture(),other='10000000-0000-4000-8000-000000000002';
+ f.files.config.outputRootsByWorkspace={[f.cwd]:[f.root]};
+ assert.throws(()=>f.files.resolve(A,f.state.file,f.cwd,{threadArtifacts:true}),/private|protected/i);
+ const directory=path.join(f.files.codexHome,'visualizations/2026/12/15',other),file=path.join(directory,'report.pdf');
+ fs.mkdirSync(directory,{recursive:true});fs.writeFileSync(file,'other chat');
+ assert.throws(()=>f.files.resolve(A,file,f.cwd,{threadArtifacts:true}),/scope/i);
+});
+
+test('a workspace directory alias downloads only from its chat-approved physical output root',async()=>{
+ const f=fixture(),output=path.join(f.root,'output'),pdf=path.join(output,'pdf'),alias=path.join(f.cwd,'output');
+ fs.mkdirSync(pdf,{recursive:true});
+ const file=path.join(pdf,'report.pdf'),bytes=Buffer.from('%PDF-exact-report');
+ fs.writeFileSync(file,bytes);
+ directoryAlias(output,alias);
+ const linked=path.join(alias,'pdf/report.pdf'),text=`[report](<${linked}>)`;
+ assert.equal(f.files.buttons(A,text,f.cwd).length,0);
+ f.files.config.outputRootsByThread={[A]:[pdf]};
+ const buttons=f.files.buttons(A,text,f.cwd);
+ assert.equal(buttons.length,1);
+ assert.equal(f.files.buttons(A,text+` [same report](<${file}>)`,f.cwd).length,1);
+ const ticket=buttons[0][0].callback_data.slice(5);
+ assert.equal(f.state.data.downloads[ticket].path,fs.realpathSync(file));
+ f.files.consume(ticket);
+ await f.files.send(ticket,A,f.cwd);
+ assert.deepEqual(f.sent.map(s=>s.bytes),[bytes]);
+ assert.throws(()=>f.files.register('10000000-0000-4000-8000-000000000002',linked,f.cwd),/scope|linked/i);
+ fs.writeFileSync(path.join(output,'outside.pdf'),'outside');
+ assert.throws(()=>f.files.register(A,path.join(alias,'outside.pdf'),f.cwd),/scope|linked/i);
+});
+
+test('approved output roots cannot follow a directory alias into private state',()=>{
+ const f=fixture(),alias=path.join(f.cwd,'private-copy');
+ directoryAlias(path.dirname(f.state.file),alias);
+ f.files.config.outputRootsByThread={[A]:[f.root]};
+ assert.throws(()=>f.files.register(A,path.join(alias,path.basename(f.state.file)),f.cwd),/private|protected|linked/i);
+});
+
+test('an output directory alias cannot redirect through another directory link',()=>{
+ const f=fixture(),output=path.join(f.root,'output'),elsewhere=path.join(f.root,'elsewhere'),alias=path.join(f.cwd,'output');
+ fs.mkdirSync(output);fs.mkdirSync(elsewhere);fs.writeFileSync(path.join(elsewhere,'report.pdf'),'elsewhere');
+ directoryAlias(elsewhere,path.join(output,'nested'));
+ directoryAlias(output,alias);
+ f.files.config.outputRootsByThread={[A]:[output]};
+ assert.throws(()=>f.files.register(A,path.join(alias,'nested/report.pdf'),f.cwd),/scope|linked/i);
+});
+
+test('a directory alias with a network target is refused before resolving it',t=>{
+ const f=fixture(),output=path.join(f.root,'output'),alias=path.join(f.cwd,'output');
+ fs.mkdirSync(output);fs.writeFileSync(path.join(output,'report.pdf'),'report');
+ directoryAlias(output,alias);
+ f.files.config.outputRootsByThread={[A]:[f.root]};
+ let followed=false;
+ t.mock.method(fs,'readlinkSync',()=>String.raw`\\server\share`);
+ t.mock.method(fs,'realpathSync',()=>{followed=true;throw new Error('Unexpected network lookup');});
+ assert.throws(()=>f.files.resolve(A,path.join(alias,'report.pdf'),f.cwd),/scope|linked/i);
+ assert.equal(followed,false);
+});
+
+test('an approved output root does not authorize a final file symlink',t=>{
+ const f=fixture(),file=path.join(f.cwd,'report.pdf'),lstat=fs.lstatSync;
+ fs.writeFileSync(file,'report');
+ f.files.config.outputRootsByThread={[A]:[f.cwd]};
+ t.mock.method(fs,'lstatSync',function(candidate,...args){return candidate===file?{isSymbolicLink:()=>true}:lstat(candidate,...args);});
+ assert.throws(()=>f.files.resolve(A,file,f.cwd),/linked/i);
+});
+
 test('republishing a downloaded file offers a fresh usable button',async()=>{
  const f=fixture(),file=path.join(f.cwd,'report.pdf'),bytes=Buffer.from('%PDF-fixture');
  fs.writeFileSync(file,bytes);
