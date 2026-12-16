@@ -6,6 +6,39 @@ test('incoming attachment bytes are preserved under the frozen thread and prompt
 test('outgoing paths are real-path scoped, private state/remote URLs/directories are refused; changed ticket cannot upload',async()=>{const f=fixture(),file=path.join(f.cwd,'report.txt');fs.writeFileSync(file,'original');const ticket=f.files.register(A,file,f.cwd);assert.ok(ticket);f.files.consume(ticket);fs.writeFileSync(file,'changed content');await assert.rejects(()=>f.files.send(ticket,A,f.cwd),/changed|stale/i);assert.equal(f.sent.length,0);assert.throws(()=>f.files.register(A,'https://example.com/file',f.cwd),/path|scope/i);assert.throws(()=>f.files.register(A,f.cwd,f.cwd),/file/i);assert.throws(()=>f.files.register(A,f.state.file,path.dirname(f.state.file)),/private|protected/i);});
 test('UNC paths are rejected before any filesystem/network lookup',()=>{const f=fixture(),original=fs.realpathSync;let lookedUp=false;fs.realpathSync=()=>{lookedUp=true;return f.cwd;};try{assert.throws(()=>f.files.resolve(A,'\\\\untrusted-host\\share\\file.txt',f.cwd));assert.equal(lookedUp,false);}finally{fs.realpathSync=original;}});
 test('final-answer file links register only real local files, line citations/remote links are ignored, exact bytes upload once',async()=>{const f=fixture(),file=path.join(f.cwd,'result.zip');fs.writeFileSync(file,Buffer.from([0,255,1,2]));const kb=f.files.buttons(A,`[دانلود](<${file}>) [source](<${file}:12>) [web](https://example.com/f)`,f.cwd);assert.equal(kb.length,1);const token=kb[0][0].callback_data.slice(5);f.files.consume(token);await f.files.send(token,A,f.cwd);assert.deepEqual([...f.sent[0].bytes],[0,255,1,2]);assert.throws(()=>f.files.consume(token),/stale|used/i);});
+
+test('slash-prefixed Windows app links offer canonical downloads for each chat', {skip:process.platform!=='win32'}, async()=>{
+ const f=fixture();
+ for(const thread of [A,'10000000-0000-4000-8000-000000000002']){
+  const directory=path.join(f.files.codexHome,'visualizations/2026/12/16',thread),file=path.join(directory,'backup (1).zip'),bytes=Buffer.from([80,75,3,4,0,255]);
+  fs.mkdirSync(directory,{recursive:true});fs.writeFileSync(file,bytes);
+  const published='/'+file.replaceAll('\\','/');
+  const buttons=f.files.buttons(thread,`[backup](<${published}>)`,f.cwd);
+  assert.equal(buttons.length,1);
+  const ticket=buttons[0][0].callback_data.slice(5);
+  assert.equal(f.files.buttons(thread,`[backup](<${published}>) [same](<${file}>)`,f.cwd).length,1);
+  assert.equal(f.state.data.downloads[ticket].path,fs.realpathSync(file));
+  assert.equal(f.files.resolve(thread,published,f.cwd).path,fs.realpathSync(file));
+  f.files.consume(ticket);await f.files.send(ticket,thread,f.cwd);
+  assert.deepEqual(f.sent.at(-1).bytes,bytes);
+ }
+});
+
+test('slash-prefixed Windows app links retain private-file and other-chat restrictions', {skip:process.platform!=='win32'}, ()=>{
+ const f=fixture(),published=file=>'/'+file.replaceAll('\\','/');
+ assert.throws(()=>f.files.resolve(A,published(f.state.file),f.cwd),/protected|private/i);
+ const directory=path.join(f.files.codexHome,'visualizations/2026/12/16','10000000-0000-4000-8000-000000000002'),file=path.join(directory,'other.zip');
+ fs.mkdirSync(directory,{recursive:true});fs.writeFileSync(file,'other chat');
+ f.files.config.outputRootsByWorkspace={[f.cwd]:[f.root]};
+ assert.throws(()=>f.files.resolve(A,published(file),f.cwd,{threadArtifacts:true}),/scope/i);
+ for(const invalid of ['//C:/workspace/report.zip','/C:relative.zip',published(file)+':stream'])assert.throws(()=>f.files.resolve(A,invalid,f.cwd),/path/i);
+});
+
+test('Windows app drive prefixes do not become local drive paths on Linux', {skip:process.platform!=='linux'}, ()=>{
+ const f=fixture();
+ assert.throws(()=>f.files.resolve(A,'/C:/workspace/report.zip',f.cwd),/path/i);
+});
+
 test('a configured output directory offers downloadable files only to its own chat',async()=>{
  const f=fixture(),directory=path.join(f.root,'external-reports'),file=path.join(directory,'report.pdf');
  fs.mkdirSync(directory);

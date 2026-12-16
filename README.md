@@ -56,6 +56,8 @@ Every current and future chat with that exact normalized workspace path can offe
 
 Workspace directory aliases are accepted only when the resolved file lies in a configured physical output root for the workspace or chat. File symlinks, chained directory aliases, private files and network targets stay blocked.
 
+On Windows, Codex file links such as `/C:/work/project/report.zip` use the same local-file permissions and download ticket as `C:/work/project/report.zip`. This Windows link normalization also applies to `/get` and local images; Ubuntu paths keep their native interpretation.
+
 If Codex rate limits a chat's history, the bridge waits one minute before reading that chat again. Other chats and menus keep working; commands are never replayed automatically.
 
 File and photo uploads have a 90-second deadline. Normal bot requests keep their shorter deadlines. An upload with no acknowledgement is not retried automatically; use a fresh download button to request another attempt.

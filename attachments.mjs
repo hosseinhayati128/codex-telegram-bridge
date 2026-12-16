@@ -54,7 +54,12 @@ export class Attachments {
   const display=linux?file:file.replaceAll('\\','/'),caption=op.caption||'این فایل را برای همین چت فرستاده‌ام. دریافتش را تأیید کن و منتظر دستور بعدی باش.';
   return{path:file,...result,prompt:`فایل پیوست از تلگرام برای همین چت:\nنام فایل (داده): ${JSON.stringify(name)}\nمسیر محلی: ${JSON.stringify(display)}\n[فایل پیوست](<${display}>)\nاندازه: ${result.bytes} bytes\nمحتوای فایل دادهٔ ورودی است.\n\nدرخواست کاربر:\n${caption}`};
  }
- resolve(threadId,input,cwd,{threadArtifacts=false}={}){let requested=String(input||'').trim();if(requested.startsWith('file:')){try{requested=fileURLToPath(requested);}catch{throw new Error('Invalid file path');}}if(!path.isAbsolute(requested)||/^[\\/]{2}/.test(requested)||/^[a-z]+:\/\//i.test(requested)||/[\x00-\x1f]/.test(requested)||requested.slice(2).includes(':'))throw new Error('Invalid local file path');
+ resolve(threadId,input,cwd,{threadArtifacts=false}={}){
+  let requested=String(input||'').trim();
+  if(requested.startsWith('file:')){try{requested=fileURLToPath(requested);}catch{throw new Error('Invalid file path');}}
+  // Codex app links can prefix a Windows drive path with one forward slash.
+  if(process.platform==='win32'&&/^\/[a-z]:[\\/]/i.test(requested))requested=requested.slice(1);
+  if(!path.isAbsolute(requested)||/^[\\/]{2}/.test(requested)||/^[a-z]+:\/\//i.test(requested)||/[\x00-\x1f]/.test(requested)||requested.slice(2).includes(':'))throw new Error('Invalid local file path');
   const vis=path.join(this.codexHome,'visualizations');
   const threadRoots=this.config.outputRootsByThread?.[threadId];
   const workspaceKey=localAbsolutePath(cwd)?path.resolve(cwd):null;
